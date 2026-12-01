@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pintor Pro">
+<title>Pintor Pro</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <button class="iconbtn" id="btnHome" aria-label="Inicio">🖌️</button>
+  <h1 id="topTitle">Pintor Pro</h1>
+  <button class="langbtn" id="btnLang" aria-label="Idioma">EN</button>
+  <button class="iconbtn" id="btnSettings" aria-label="Ajustes">⚙️</button>
+</header>
+
+<main id="main"></main>
+
+<!-- Photo section stays alive so the canvas keeps its state -->
+<section id="photo" class="view hidden">
+  <div class="card" id="photoPick">
+    <h2 data-i18n="photoTitle"></h2>
+    <p class="muted" data-i18n="photoHelp"></p>
+    <label class="bigbtn primary filebtn">📷 <span data-i18n="takePhoto"></span>
+      <input type="file" id="fileCam" accept="image/*" capture="environment" hidden></label>
+    <label class="bigbtn filebtn">🖼️ <span data-i18n="pickPhoto"></span>
+      <input type="file" id="fileGal" accept="image/*" hidden></label>
+    <button class="bigbtn ghost" id="btnDemo" data-i18n="demoHouse"></button>
+  </div>
+  <div id="editor" class="hidden">
+    <div class="canvaswrap" id="canvasWrap">
+      <canvas id="cv"></canvas>
+      <div class="badge hidden" id="beforeBadge" data-i18n="before"></div>
+    </div>
+    <div class="toolbar">
+      <button class="tool on" data-tool="fill">🪣 <span data-i18n="toolFill"></span></button>
+      <button class="tool" data-tool="brush">🖌️ <span data-i18n="toolBrush"></span></button>
+      <button class="tool" data-tool="erase">🧽 <span data-i18n="toolErase"></span></button>
+    </div>
+    <div class="sliderrow" id="tolRow"><span data-i18n="tolerance"></span> <input type="range" id="tol" min="5" max="100" value="32"><b id="tolVal">32</b></div>
+    <div class="sliderrow hidden" id="sizeRow"><span data-i18n="brushSize"></span> <input type="range" id="bsize" min="4" max="120" value="30"><b id="sizeVal">30</b></div>
+    <div class="seg brandseg" id="brandSeg">
+      <button data-brand="sw">Sherwin-Williams</button><button data-brand="bm">Benjamin Moore</button><button data-brand="custom" data-i18n="customBrand"></button>
+    </div>
+    <div id="brandBox">
+      <input class="in" id="colorSearch" type="search" autocomplete="off">
+      <div class="colorlist" id="colorList"></div>
+    </div>
+    <div id="customBox" class="hidden">
+      <div class="palette" id="palette"></div>
+      <label class="colorpick"><input type="color" id="customColor" value="#4a6fa5"> <span data-i18n="customColor"></span></label>
+    </div>
+    <div class="selcolor"><span class="selsw" id="selSwatch"></span><div><div class="muted small" data-i18n="selectedColor"></div><b id="colorName"></b></div></div>
+    <p class="muted small disclaimer" data-i18n="colorDisclaimer"></p>
+    <button class="bigbtn full" id="btnColorQuote">📝 <span data-i18n="colorToQuote"></span></button>
+    <div class="row wrap actions">
+      <button class="bigbtn" id="btnUndo">↩️ <span data-i18n="undo"></span></button>
+      <button class="bigbtn" id="btnBefore">👁️ <span data-i18n="holdBefore"></span></button>
+      <button class="bigbtn" id="btnCompare">↔️ <span data-i18n="compare"></span></button>
+      <button class="bigbtn primary" id="btnSaveImg">💾 <span data-i18n="saveImage"></span></button>
+      <button class="bigbtn" id="btnShareImg">📤 <span data-i18n="share"></span></button>
+      <button class="bigbtn ghost" id="btnNewPhoto">📷 <span data-i18n="newPhoto"></span></button>
+    </div>
+    <p class="muted small" data-i18n="photoTips"></p>
+  </div>
+</section>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="quotes"><span>📝</span><b data-i18n="tabQuotes"></b></button>
+  <button data-tab="calc"><span>🪣</span><b data-i18n="tabCalc"></b></button>
+  <button data-tab="drywall"><span>🧱</span><b data-i18n="tabDrywall"></b></button>
+  <button data-tab="jobs"><span>👷</span><b data-i18n="tabJobs"></b></button>
+  <button data-tab="photo"><span>🏠</span><b data-i18n="tabPhoto"></b></button>
+</nav>
+
+<div id="toast" class="toast hidden"></div>
+<div id="sheet" class="sheet hidden"><div class="sheetbox"><h2 id="sheetTitle"></h2><div id="sheetBody"></div><button class="bigbtn ghost full" id="sheetClose" data-i18n="cancel"></button></div></div>
+<script src="i18n.js"></script>
+<script src="colors.js"></script>
+<script src="app.js"></script>
+<script src="paint.js"></script>
+</body>
+</html>
