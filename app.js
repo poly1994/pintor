@@ -37,8 +37,9 @@ function load() {
   if (!S.seq) S.seq = 1000;
 }
 let saveTimer = null;
-function save(now) {
+function save(now, fromCloud) {
   clearTimeout(saveTimer);
+  if (!fromCloud && window.Cloud && window.Cloud.onSave) window.Cloud.onSave();
   const w = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("⚠️ " + e.message); } };
   if (now) w(); else saveTimer = setTimeout(w, 250);
 }
@@ -101,13 +102,14 @@ function dryCalc(d) {
   return { rooms, net, withW, sheets, sumRooms, mud, tapeFt, tape, screws, screwBoxes, size };
 }
 function entryHours(e) { if (e.hours != null && e.hours !== "") return num(e.hours); if (e.start && e.end) return Math.max(0, Math.round((e.end - e.start) / 60000) - num(e.lunch)) / 60; return 0; }
-function closeEntry(e, now) { e.end = now; const h = (e.end - e.start) / 3.6e6; e.lunch = h >= num(S.settings.lunchAfter) ? num(S.settings.lunchMin) : 0; }
+function closeEntry(e, now) { e.end = now; e.status = "approved"; e.updatedAt = now; const h = (e.end - e.start) / 3.6e6; e.lunch = h >= num(S.settings.lunchAfter) ? num(S.settings.lunchMin) : 0; }
 function dayHours() { const m = s => { const [h, mi] = String(s || "0:0").split(":").map(Number); return h * 60 + (mi || 0); }; return Math.max(0, m(S.settings.workEnd) - m(S.settings.workStart) - num(S.settings.lunchMin)) / 60; } // clock hours rounded to whole minutes
 function entryDay(e) { return e.date || (e.start ? todayStr(new Date(e.start)) : ""); }
 function weekStartOf(dayStr) { const d = parseDay(dayStr), ws = num(S.settings.weekStart); const diff = (d.getDay() - ws + 7) % 7; d.setDate(d.getDate() - diff); return todayStr(d); }
+const isApproved = e => !e.status || e.status === "approved";
 function weekCalc(ws) {
   const we = addDays(ws, 7), ot = !!S.settings.ot;
-  const inWeek = S.entries.filter(e => e.end || e.hours != null).filter(e => { const d = entryDay(e); return d >= ws && d < we; });
+  const inWeek = S.entries.filter(isApproved).filter(e => e.end || e.hours != null).filter(e => { const d = entryDay(e); return d >= ws && d < we; });
   const rows = S.workers.map(w => {
     const h = inWeek.filter(e => e.workerId === w.id).reduce((x, e) => x + entryHours(e), 0);
     const reg = ot ? Math.min(h, 40) : h, oth = ot ? Math.max(0, h - 40) : 0, rate = num(w.rate);
@@ -117,7 +119,7 @@ function weekCalc(ws) {
   return { rows, jobs, entries: inWeek, totH: rows.reduce((x, r) => x + r.h, 0), totPay: rows.reduce((x, r) => x + r.pay, 0) };
 }
 function jobLabor(jobId) {
-  const es = S.entries.filter(e => e.jobId === jobId && (e.end || e.hours != null));
+  const es = S.entries.filter(e => e.jobId === jobId && isApproved(e) && (e.end || e.hours != null));
   const byW = {};
   for (const e of es) { const w = S.workers.find(x => x.id === e.workerId); const k = e.workerId; byW[k] = byW[k] || { name: w ? w.name : "?", h: 0, cost: 0 }; const h = entryHours(e); byW[k].h += h; byW[k].cost += h * num(w ? w.rate : 0); }
   const list = Object.values(byW);
@@ -152,7 +154,8 @@ V.home = () => {
     <button data-act="jobsTab" data-v="clock"><span>⏱️</span>${t("homeClock")}</button>
     <button data-act="jobsTab" data-v="week"><span>📊</span>${t("homeWeek")}</button>
     <button data-act="tab" data-v="photo"><span>🏠</span>${t("homePhoto")}</button>
-  </div>`;
+  </div>${(() => { const np = S.entries.filter(e => e.status === "pending").length; return np ? `<button class="bigbtn green full" style="margin-top:12px" data-act="jobsTab" data-v="review">✅ ${np} ${t("pendingToReview")}</button>` : ""; })()}
+  ${window.Cloud && window.Cloud.mode !== "boss" ? `<button class="bigbtn ghost full" style="margin-top:12px" data-act="startJoin">👷 ${t("iAmWorker")}</button>` : ""}`;
 };
 
 V.quotes = () => {
@@ -326,7 +329,8 @@ V.drywall.live = () => {
 
 let manualDraft = { workerId: "", jobId: "", date: todayStr(), hours: 8 };
 V.jobs = () => {
-  const tabs = seg("_jobsTab", jobsTab, [["jobs", "🏗️ " + t("jobs")], ["workers", "👷 " + t("workers")], ["clock", "⏱️ " + t("clock")], ["week", "📊 " + t("week")]]);
+  const np = S.entries.filter(e => e.status === "pending").length;
+  const tabs = `<div class="seg jobsseg">${[["jobs", "🏗️", t("jobs")], ["workers", "👷", t("workers")], ["clock", "⏱️", t("clock")], ["review", "✅", t("review") + (np ? ` <span class="badge-n">${np}</span>` : "")], ["week", "📊", t("week")]].map(([v, i, l]) => `<button data-act="seg" data-b="_jobsTab" data-v="${v}" class="${jobsTab === v ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</div>`;
   return tabs + (V["jobs_" + jobsTab] || V.jobs_jobs)();
 };
 V.jobs_jobs = () => {
@@ -352,7 +356,31 @@ V.jobs_workers = () => `<button class="bigbtn primary full" data-act="newWorker"
   <div class="card list">${S.workers.length ? S.workers.map(w => editWorkerId === w.id ? `<div class="area">${tIn("w.name", t("workerName"), w.name)}<div class="grid2">${nIn("w.rate", t("payRate"), w.rate)}${tIn("w.phone", t("phone"), w.phone, 'type="tel"')}</div>
     <button class="bigbtn ghost sm" data-act="toggleInactive" style="margin-bottom:8px">${w.active === false ? "☑" : "☐"} ${t("inactive")}</button>
     <div class="row"><button class="bigbtn primary" style="flex:2" data-act="doneWorker">${t("save")}</button><button class="bigbtn red" style="flex:1" data-act="delWorker">${t("del")}</button></div></div>`
-    : `<div class="item" data-act="editWorker" data-id="${w.id}"><div class="grow"><div class="t">${esc(w.name || "—")}${w.active === false ? ` <span class="pill">${t("inactive")}</span>` : ""}</div><div class="s">${esc(w.phone || "")}</div></div><div class="amt">${money(num(w.rate))}/h</div></div>`).join("") : `<div class="empty">${t("noWorkers")}</div>`}</div>`;
+    : `<div class="item" data-act="editWorker" data-id="${w.id}"><div class="grow"><div class="t">${esc(w.name || "—")}${w.active === false ? ` <span class="pill">${t("inactive")}</span>` : ""}</div><div class="s">${esc(w.phone || "")}</div></div><div class="amt">${money(num(w.rate))}/h</div></div>${inviteRow(w)}`).join("") : `<div class="empty">${t("noWorkers")}</div>`}</div>
+  ${cloudOn() ? `<p class="muted small">${t("inviteHelp")}</p>` : `<div class="card"><p class="muted">☁️ ${t("cloudNeeded")}</p><button class="bigbtn full" data-act="tab" data-v="settings">⚙️ ${t("settings")}</button></div>`}`;
+const cloudOn = () => window.Cloud && window.Cloud.mode === "boss" && window.Cloud.status === "on";
+function inviteRow(w) {
+  if (!cloudOn() || editWorkerId === w.id) return "";
+  const linked = window.Cloud.linkedFor(w.id);
+  return `<div class="row wrap" style="padding:0 0 10px;border-bottom:1px solid var(--line)">${linked.length ? `<span class="pill done">📱 ${t("linked")}${linked.length > 1 ? " ×" + linked.length : ""}</span>` : `<span class="pill">${t("notLinked")}</span>`}
+    <button class="bigbtn sm" data-act="invite" data-id="${w.id}">📲 ${t("invite")}</button>${linked.map(m => `<button class="bigbtn ghost sm" data-act="revoke" data-id="${esc(m.uid)}">${t("disconnect")}</button>`).join("")}</div>`;
+}
+let reviewShowDone = false;
+V.jobs_review = () => {
+  const pend = S.entries.filter(e => e.status === "pending"), drafts = S.entries.filter(e => e.status === "draft").length;
+  const wname = e => { const w = S.workers.find(x => x.id === e.workerId); return w ? w.name : e.workerName || "?"; };
+  const byW = {}; pend.forEach(e => { (byW[e.workerId] = byW[e.workerId] || []).push(e); });
+  const jobOpts = sel => S.jobs.map(j => `<option value="${j.id}" ${sel === j.id ? "selected" : ""}>${esc(j.name)}</option>`).join("");
+  const row = e => `<div class="area" data-entry="${esc(e.id)}"><div class="row between"><b>${fmtDate(entryDay(e))}</b><span class="muted small">${e.start ? `${fmtTime(e.start)}–${e.end ? fmtTime(e.end) : "…"}${e.lunch ? ` · −${e.lunch} min lunch` : ""}` : t("manualShort")}</span></div>
+    <div class="grid2"><label class="f">${t("hours")}<input type="number" step="any" inputmode="decimal" data-rv="hours" data-id="${esc(e.id)}" value="${r2(entryHours(e))}"></label><label class="f">${t("job")}<select data-rv="job" data-id="${esc(e.id)}">${jobOpts(e.jobId)}</select></label></div>
+    <div class="row"><button class="bigbtn green" style="flex:1" data-act="approveEntry" data-id="${esc(e.id)}">✓ ${t("approve")}</button><button class="bigbtn red" style="flex:1" data-act="rejectEntry" data-id="${esc(e.id)}">✕ ${t("reject")}</button></div></div>`;
+  const done = S.entries.filter(e => (e.status === "approved" || e.status === "rejected") && e.reviewedAt).sort((a, b) => b.reviewedAt - a.reviewedAt).slice(0, 15);
+  return `<div class="card"><h2>✅ ${t("reviewTitle")}</h2><p class="muted small">${t("reviewHelp")}</p>
+    ${pend.length ? `<button class="bigbtn green full" data-act="approveAll">✓ ${t("approveAll")} (${pend.length})</button>` : `<p class="empty" id="noPending">${t("noPending")}</p>`}
+    ${drafts ? `<p class="muted small">📝 ${drafts} ${t("draftsWaiting")}</p>` : ""}</div>
+  ${Object.keys(byW).map(wid => `<div class="card"><h2>👷 ${esc(wname(byW[wid][0]))} · ${fmtN(byW[wid].reduce((x, e) => x + entryHours(e), 0), 2)} h</h2>${byW[wid].sort((a, b) => entryDay(a).localeCompare(entryDay(b))).map(row).join("")}</div>`).join("")}
+  ${done.length ? `<div class="card"><h2>${t("recentReviewed")}</h2><div class="list">${done.map(e => `<div class="item"><div class="grow"><div class="t">${esc(wname(e))} · ${fmtN(entryHours(e), 2)} h</div><div class="s">${fmtDate(entryDay(e))} · ${esc(e.jobName || jobNameOf(e.jobId))}</div><span class="pill e-${e.status}">${t("st_e_" + e.status)}</span></div><button class="bigbtn ghost sm" data-act="${e.status === "approved" ? "rejectEntry" : "approveEntry"}" data-id="${esc(e.id)}">${e.status === "approved" ? t("reject") : t("approve")}</button></div>`).join("")}</div></div>` : ""}`;
+};
 V.jobs_clock = () => {
   const ws = S.workers.filter(w => w.active !== false);
   if (!ws.length) return `<div class="card empty">${t("noWorkers")}<br><br><button class="bigbtn primary" data-act="jobsTab" data-v="workers">${t("newWorker")}</button></div>`;
@@ -373,7 +401,7 @@ V.jobs_clock = () => {
     <div class="grid2"><label class="f">${t("date")}<input type="date" data-b="m.date" value="${manualDraft.date}"></label>${nIn("m.hours", t("hours"), manualDraft.hours)}</div>
     <button class="bigbtn primary full" data-act="addManual">${t("add")}</button></div>
   <div class="card"><h2>${t("recent")}</h2>${recent.length ? `<div class="list">${recent.map(e => { const w = S.workers.find(x => x.id === e.workerId), j = S.jobs.find(x => x.id === e.jobId);
-    return `<div class="item"><div class="grow"><div class="t">${esc(w ? w.name : "?")} · ${fmtN(entryHours(e), 2)} h</div><div class="s">${esc(j ? j.name : "?")} · ${fmtDate(entryDay(e))}${e.start ? ` · ${fmtTime(e.start)}–${fmtTime(e.end)}` : ""}</div></div><button class="x" data-act="delEntry" data-id="${e.id}">✕</button></div>`; }).join("")}</div>` : `<p class="muted">${t("noHours")}</p>`}</div>`;
+    return `<div class="item"><div class="grow"><div class="t">${esc(w ? w.name : e.workerName || "?")} · ${fmtN(entryHours(e), 2)} h ${e.status && e.status !== "approved" ? `<span class="pill e-${e.status}">${t("st_e_" + e.status)}</span>` : ""}</div><div class="s">${esc(j ? j.name : "?")} · ${fmtDate(entryDay(e))}${e.start ? ` · ${fmtTime(e.start)}–${fmtTime(e.end)}` : ""}</div></div><button class="x" data-act="delEntry" data-id="${e.id}">✕</button></div>`; }).join("")}</div>` : `<p class="muted">${t("noHours")}</p>`}</div>`;
 };
 V.jobs_week = () => {
   const ws = weekOf || weekStartOf(todayStr()), w = weekCalc(ws);
@@ -387,8 +415,12 @@ V.jobs_week = () => {
 };
 
 V.settings = () => {
-  const s = S.settings;
-  return `<div class="card"><h2>⚙️ ${t("settings")}</h2>${tIn("s.company", t("company"), s.company)}${tIn("s.phone", t("companyPhone"), s.phone, 'type="tel"')}${tIn("s.email", t("companyEmail"), s.email, 'type="email"')}${tIn("s.address", t("companyAddr"), s.address)}${tIn("s.license", t("license"), s.license)}</div>
+  const s = S.settings, C = window.Cloud || {};
+  const cloudCard = `<div class="card" id="cloudCard"><h2>☁️ ${t("cloudTitle")}</h2>
+    ${C.mode === "boss" ? `<p>✅ ${t("signedInAs")} <b>${esc(C.bossEmail)}</b></p><p class="muted small">${C.status === "on" ? t("cloudOn") : C.status === "syncing" ? t("syncing") : esc(C.error || "")}</p><button class="bigbtn ghost full" data-act="cloudOut">${t("signOut")}</button>`
+      : `<p class="muted small">${t("cloudHelp")}</p><button class="bigbtn primary full" data-act="cloudIn">🔐 ${t("signInGoogle")}</button>${C.error ? `<p style="color:var(--red)">${esc(C.error)}</p>` : ""}`}
+    <button class="bigbtn ghost full" data-act="startJoin">👷 ${t("iAmWorker")}</button></div>`;
+  return cloudCard + `<div class="card"><h2>⚙️ ${t("settings")}</h2>${tIn("s.company", t("company"), s.company)}${tIn("s.phone", t("companyPhone"), s.phone, 'type="tel"')}${tIn("s.email", t("companyEmail"), s.email, 'type="email"')}${tIn("s.address", t("companyAddr"), s.address)}${tIn("s.license", t("license"), s.license)}</div>
   <div class="card"><h2>${t("defaults")}</h2><div class="grid2">${nIn("s.rateInt", t("rateInt"), s.rateInt)}${nIn("s.rateExt", t("rateExt"), s.rateExt)}${nIn("s.hourRate", t("rateHour"), s.hourRate)}${nIn("s.galPrice", t("galPrice"), s.galPrice)}${nIn("s.primerPrice", t("primerPrice"), s.primerPrice)}${nIn("s.coverage", t("coverage"), s.coverage)}${nIn("s.markup", t("markup"), s.markup)}${nIn("s.tax", t("tax"), s.tax)}${nIn("s.validDays", t("validDays"), s.validDays)}${nIn("s.doorSqft", t("doorSize"), s.doorSqft)}</div>
     ${chk("s.ot", t("otRule"), s.ot, false)}</div>
   <div class="card"><h2>⏰ ${t("workday")}</h2><div class="grid2"><label class="f">${t("workStart")}<input type="time" data-b="s.workStart" value="${esc(s.workStart)}"></label><label class="f">${t("workEnd")}<input type="time" data-b="s.workEnd" value="${esc(s.workEnd)}"></label>${nIn("s.lunchMin", t("lunchMin"), s.lunchMin)}${nIn("s.lunchAfter", t("lunchAfter"), s.lunchAfter)}</div><p class="muted small">${t("weekStart")}</p>${seg("s.weekStart", s.weekStart, [[1, t("monday")], [0, t("sunday")]])}</div>
@@ -411,6 +443,9 @@ function applyI18n() {
 }
 function render() {
   applyI18n();
+  const CL = window.Cloud, wm = CL && (CL.mode === "worker" || CL.mode === "join");
+  document.body.classList.toggle("workermode", !!wm);
+  if (wm) { $("#photo").classList.add("hidden"); $("#main").classList.remove("hidden"); $("#topTitle").textContent = S.settings.company || (CL.w.config && CL.w.config.company) || t("appName"); $("#main").innerHTML = CL.renderWorker(); tick(); return; }
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === route.tab));
   const isPhoto = route.tab === "photo";
   $("#photo").classList.toggle("hidden", !isPhoto); $("#main").classList.toggle("hidden", isPhoto);
@@ -470,18 +505,31 @@ const A = {
   doneWorker: () => { editWorkerId = null; save(); render(); toast(t("saved")); },
   toggleInactive: () => { const w = S.workers.find(x => x.id === editWorkerId); w.active = w.active === false; save(); render(); },
   delWorker: () => { if (!confirm(t("confirmDel"))) return; S.workers = S.workers.filter(w => w.id !== editWorkerId); S.entries = S.entries.filter(e => e.workerId !== editWorkerId); editWorkerId = null; save(); render(); },
-  clockIn: el => { const id = el.dataset.id, sel = document.getElementById("cj-" + id); if (!sel || !sel.value) return toast(t("pickJob")); S.entries.push({ id: uid(), workerId: id, jobId: sel.value, start: Date.now(), end: null }); markProgress(sel.value); save(true); render(); },
+  clockIn: el => { const id = el.dataset.id, sel = document.getElementById("cj-" + id); if (!sel || !sel.value) return toast(t("pickJob")); S.entries.push({ id: uid(), workerId: id, jobId: sel.value, jobName: jobNameOf(sel.value), start: Date.now(), end: null, status: "open" }); markProgress(sel.value); save(true); render(); },
   clockOut: el => { const a = S.entries.find(e => e.workerId === el.dataset.id && e.start && !e.end); if (a) closeEntry(a, Date.now()); save(true); render(); },
-  crewIn: () => { const jid = $("#crewJob").value; const now = Date.now(); let n = 0; S.workers.filter(w => w.active !== false).forEach(w => { if (!S.entries.find(e => e.workerId === w.id && e.start && !e.end)) { S.entries.push({ id: uid(), workerId: w.id, jobId: jid, start: now, end: null }); n++; } }); markProgress(jid); route.crewJob = jid; save(true); render(); toast(`✔ ${n}`); },
+  crewIn: () => { const jid = $("#crewJob").value; const now = Date.now(); let n = 0; S.workers.filter(w => w.active !== false).forEach(w => { if (!S.entries.find(e => e.workerId === w.id && e.start && !e.end)) { S.entries.push({ id: uid(), workerId: w.id, jobId: jid, jobName: jobNameOf(jid), start: now, end: null, status: "open" }); n++; } }); markProgress(jid); route.crewJob = jid; save(true); render(); toast(`✔ ${n}`); },
   crewOut: () => { const now = Date.now(); let n = 0; S.entries.forEach(e => { if (e.start && !e.end) { closeEntry(e, now); n++; } }); save(true); render(); toast(`✔ ${n}`); },
   dayNormal: () => {
     const jid = $("#crewJob").value, day = $("#crewDate").value || todayStr(), h = dayHours(); route.crewJob = jid; route.crewDate = day;
     let n = 0, skip = 0;
-    S.workers.filter(w => w.active !== false).forEach(w => { if (S.entries.some(e => e.workerId === w.id && entryDay(e) === day)) { skip++; return; } S.entries.push({ id: uid(), workerId: w.id, jobId: jid, date: day, hours: h, normal: true, created: Date.now() }); n++; });
+    S.workers.filter(w => w.active !== false).forEach(w => { if (S.entries.some(e => e.workerId === w.id && entryDay(e) === day)) { skip++; return; } S.entries.push({ id: uid(), workerId: w.id, jobId: jid, jobName: jobNameOf(jid), date: day, hours: h, normal: true, created: Date.now(), status: "approved" }); n++; });
     markProgress(jid); save(true); render(); toast(`${t("dayAdded")}: ${n}` + (skip ? ` · ${skip} ${t("already")}` : ""));
   },
+  cloudIn: () => window.Cloud && window.Cloud.signIn(),
+  cloudOut: () => window.Cloud && window.Cloud.signOut(),
+  startJoin: () => window.Cloud && window.Cloud.startJoin(),
+  invite: async el => {
+    const w = S.workers.find(x => x.id === el.dataset.id); if (!w || !w.name) return toast(t("nameFirst"));
+    await window.Cloud.flush(); const code = await window.Cloud.createInvite(w.id); if (!code) return toast("⚠️");
+    const link = window.Cloud.inviteLink(code), msg = t("inviteMsg").replace("{name}", w.name).replace("{company}", S.settings.company).replace("{code}", code).replace("{link}", link);
+    lastInvite = { code, link, msg, name: w.name }; showInvite();
+  },
+  revoke: async el => { if (!confirm(t("revokeConfirm"))) return; await window.Cloud.revoke(el.dataset.id); toast(t("saved")); },
+  approveEntry: el => { const e = S.entries.find(x => x.id === el.dataset.id); if (!e) return; e.status = "approved"; e.reviewedAt = Date.now(); e.updatedAt = Date.now(); save(); render(); },
+  rejectEntry: el => { const e = S.entries.find(x => x.id === el.dataset.id); if (!e) return; e.status = "rejected"; e.reviewedAt = Date.now(); e.updatedAt = Date.now(); save(); render(); },
+  approveAll: () => { const now = Date.now(); let n = 0; S.entries.forEach(e => { if (e.status === "pending") { e.status = "approved"; e.reviewedAt = now; e.updatedAt = now; n++; } }); save(); render(); toast(`✓ ${n}`); },
   addColorToQuote: (qid, label, hex) => window.App.addColorToQuote(qid, label, hex),
-  addManual: () => { const m = manualDraft; if (!m.workerId || !m.jobId || !(num(m.hours) > 0)) return toast(t("pickWorkerJob")); S.entries.push({ id: uid(), workerId: m.workerId, jobId: m.jobId, date: m.date || todayStr(), hours: num(m.hours), created: Date.now() }); save(true); render(); toast(t("saved")); },
+  addManual: () => { const m = manualDraft; if (!m.workerId || !m.jobId || !(num(m.hours) > 0)) return toast(t("pickWorkerJob")); S.entries.push({ id: uid(), workerId: m.workerId, jobId: m.jobId, jobName: jobNameOf(m.jobId), date: m.date || todayStr(), hours: num(m.hours), created: Date.now(), status: "approved" }); save(true); render(); toast(t("saved")); },
   delEntry: el => { if (!confirm(t("confirmDel"))) return; S.entries = S.entries.filter(e => e.id !== el.dataset.id); save(); render(); },
   weekNav: el => { weekOf = addDays(weekOf || weekStartOf(todayStr()), num(el.dataset.v)); render(); },
   exportCsv: () => {
@@ -494,6 +542,17 @@ const A = {
   },
   exportData: () => download(`pintor-pro-respaldo-${todayStr()}.json`, new Blob([JSON.stringify(S, null, 1)], { type: "application/json" }))
 };
+let lastInvite = null;
+function showInvite() {
+  const i = lastInvite; if (!i) return;
+  $("#sheetTitle").textContent = "📲 " + t("invite") + " · " + i.name;
+  $("#sheetBody").innerHTML = `<p class="muted">${t("inviteSheetHelp")}</p><div class="invcode" id="inviteCode">${i.code}</div><p class="small" style="word-break:break-all"><a href="${esc(i.link)}">${esc(i.link)}</a></p>
+    <a class="bigbtn green full" id="waLink" href="https://wa.me/?text=${encodeURIComponent(i.msg)}" target="_blank" rel="noopener">💬 WhatsApp</a>
+    <button class="bigbtn full" data-act="shareInvite">📤 ${t("share")}</button><p class="muted small">${t("inviteExpires")}</p>`;
+  $("#sheet").classList.remove("hidden");
+}
+A.shareInvite = async () => { const i = lastInvite; if (navigator.share) { try { await navigator.share({ text: i.msg }); return; } catch (e) { if (e.name === "AbortError") return; } } try { await navigator.clipboard.writeText(i.msg); } catch (e) {} toast(t("shareNo")); };
+function jobNameOf(id) { const j = S.jobs.find(x => x.id === id); return j ? j.name || "" : ""; }
 function markProgress(jid) { const j = S.jobs.find(x => x.id === jid); if (j && j.status === "pending") j.status = "progress"; }
 
 document.addEventListener("click", e => {
@@ -511,6 +570,7 @@ function onBind(e) {
 }
 document.addEventListener("input", e => { if (e.target.id === "qsearch") { route.search = e.target.value; const pos = e.target.selectionStart; render(); const i = $("#qsearch"); i.focus(); i.setSelectionRange(pos, pos); return; } if (e.target.type !== "checkbox" && e.target.tagName !== "SELECT") onBind(e); });
 document.addEventListener("change", e => {
+  if (e.target.dataset && e.target.dataset.rv) { const en = S.entries.find(x => x.id === e.target.dataset.id); if (!en) return; if (e.target.dataset.rv === "hours") { en.hours = num(e.target.value); } else { en.jobId = e.target.value; en.jobName = jobNameOf(en.jobId); } en.editedByBoss = true; en.updatedAt = Date.now(); save(); return; }
   if (e.target.id === "crewJob") { route.crewJob = e.target.value; document.querySelectorAll('[id^="cj-"]').forEach(s => s.value = e.target.value); return; }
   if (e.target.id === "importFile") { const f = e.target.files[0]; if (!f) return; f.text().then(txt => { const d = JSON.parse(txt); if (!d || !d.settings) throw new Error("bad file"); localStorage.setItem(KEY, JSON.stringify(d)); load(); render(); toast(t("imported")); }).catch(err => toast("⚠️ " + err.message)); return; }
   if (e.target.type === "checkbox" || e.target.tagName === "SELECT") onBind(e);
@@ -529,7 +589,8 @@ function addColorToQuote(qid, label, hex) {
   save(true); qDraft = q; toast(t("colorAdded")); go({ tab: "quotes", sub: "edit" });
 }
 load();
-window.App = { addColorToQuote, dayHours, entryHours, t, toast, download, get S() { return S; }, render, go, quoteCalc, paintCalc, dryCalc, weekCalc, buckets, jobLabor, weekStartOf, todayStr, save, KEY };
+window.App = { addColorToQuote, dayHours, entryHours, entryDay, esc, fmtN, fmtDate, fmtTime, addDays, isApproved, t, toast, download, get S() { return S; }, render, go, quoteCalc, paintCalc, dryCalc, weekCalc, buckets, jobLabor, weekStartOf, todayStr, save, KEY };
 render();
+if (window.Cloud) window.Cloud.init();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
